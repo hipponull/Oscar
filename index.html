@@ -81,7 +81,7 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
 </script>
 <script>
 'use strict';
-var VERSION='3';
+var VERSION='4';
 var $=function(id){return document.getElementById(id);};
 var clamp=function(v,a,b){return v<a?a:v>b?b:v;};
 var rnd=function(a,b){return a+Math.random()*(b-a);};
@@ -580,7 +580,9 @@ function title(){
     '<div class="actions"><button class="big alt" id="bk" style="font-size:20px;padding:12px 20px">Save to iCloud</button><button class="big alt" id="ld" style="font-size:20px;padding:12px 20px">Load from iCloud</button></div>'+
     '<p>Play timer (minutes)</p><div class="chips">'+[0,5,10,20,30].map(function(m){return '<button class="chip" id="t'+m+'" aria-pressed="'+(TM.mins===m)+'">'+(m||'Off')+'</button>';}).join('')+'</div>'+
     '<p style="font-size:15px">To save: choose “Save to Files”, then iCloud Drive.</p>'+
+    '<p id="offline" style="font-size:15px"></p>'+
     (started?'<button class="link" id="reset">Start again from the beginning</button>':'')+'');
+  showOffline();
   on('play',function(){S.seen=true;save();tickAt=Date.now();goEarth();});
   on('bk',backup);on('ld',restore);
   [0,5,10,20,30].forEach(function(m){on('t'+m,function(){setTimer(m);[0,5,10,20,30].forEach(function(k){$('t'+k).setAttribute('aria-pressed',k===m);});});});
@@ -607,14 +609,30 @@ addEventListener('keydown',function(e){keys[e.key]=true;if(e.key===' '){e.preven
 addEventListener('keyup',function(e){keys[e.key]=false;});
 addEventListener('blur',function(){keys={};});
 
+/* ---------- updates and offline ---------- */
+function loadNew(){save();saveTimer();location.reload();}
 function showUpdate(){
   if($('upd'))return;var d=document.createElement('button');d.id='upd';d.className='big';d.textContent='New version! Tap to update';
-  d.style.cssText='position:fixed;z-index:60;left:50%;transform:translateX(-50%);top:max(10px,env(safe-area-inset-top,0px));font-size:18px;padding:12px 20px';
-  d.onclick=function(){save();location.reload();};document.body.appendChild(d);
+  d.style.cssText='position:fixed;z-index:60;left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom,0px));white-space:nowrap;font-size:18px;padding:12px 20px';
+  d.onclick=loadNew;document.body.appendChild(d);
 }
-function checkUpdate(){if(location.protocol.indexOf('http')!==0)return;fetch('version.json?'+Date.now(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){if(j&&j.v&&j.v!==VERSION)showUpdate();}).catch(function(){});}
-checkUpdate();document.addEventListener('visibilitychange',function(){if(!document.hidden)checkUpdate();});
-if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(function(){});
+function checkUpdate(){
+  if(location.protocol.indexOf('http')!==0||navigator.onLine===false)return;
+  fetch('version.json?'+Date.now(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+    if(!j||!(+j.v>+VERSION))return;
+    var tried=null;try{tried=sessionStorage.getItem('oscar-tried');}catch(e){}
+    /* on the first screen just load it (once, in case the server is still catching up); mid-game, ask */
+    if(mode==='title'&&!$('yes')&&tried!==String(j.v)){try{sessionStorage.setItem('oscar-tried',j.v);}catch(e){return showUpdate();}loadNew();}else showUpdate();
+  }).catch(function(){});
+}
+checkUpdate();addEventListener('online',checkUpdate);setInterval(checkUpdate,300000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)checkUpdate();});
+var offlineReady=false;
+function showOffline(){var e=$('offline');if(e)e.textContent=offlineReady?'✅ Ready to play without internet':'';}
+if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0){
+  navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(function(){});
+  navigator.serviceWorker.ready.then(function(){offlineReady=true;showOffline();});
+}
 
 drawClock();title();requestAnimationFrame(loop);
 </script>
