@@ -43,6 +43,11 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
 .actions{display:flex;justify-content:center;gap:14px;margin-top:18px;flex-wrap:wrap}
 .link{background:none;color:var(--soft);text-decoration:underline;font-size:16px;font-weight:700;min-height:44px}
 #toast{position:fixed;z-index:12;left:50%;top:30%;transform:translateX(-50%);background:#fff;border-radius:20px;padding:12px 22px;font-weight:900;font-size:24px;box-shadow:0 6px 0 rgba(0,0,0,.25);text-align:center;max-width:80vw;width:max-content;pointer-events:none}
+#clock.low{background:var(--red);color:#fff}
+.shake{animation:shk .12s linear 14}@keyframes shk{0%,100%{transform:translate(0,0)}25%{transform:translate(-16px,7px)}50%{transform:translate(14px,-9px)}75%{transform:translate(-11px,-7px)}}
+.chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.chip{min-width:58px;min-height:48px;border-radius:14px;border:3px solid #dfe3f8;background:#fff;color:var(--soft);font-weight:800;font-size:19px}
+.chip[aria-pressed=true]{background:var(--green);border-color:var(--green-d);color:#fff}
 #flash{position:fixed;inset:0;background:red;opacity:0;pointer-events:none;z-index:2}
 </style>
 <canvas id="view"></canvas>
@@ -53,6 +58,7 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
       <div class="pill"><i class="coin"></i><span id="coins">0</span></div>
       <div class="pill">⚔️ <span id="bp">0</span></div>
       <div class="pill" id="stones"></div>
+      <div class="pill" id="clock" hidden></div>
     </div>
     <div class="pills"><button class="small" id="mute">🔊</button><button class="small" id="leave">Menu</button></div>
   </div>
@@ -75,7 +81,7 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
 </script>
 <script>
 'use strict';
-var VERSION='2';
+var VERSION='3';
 var $=function(id){return document.getElementById(id);};
 var clamp=function(v,a,b){return v<a?a:v>b?b:v;};
 var rnd=function(a,b){return a+Math.random()*(b-a);};
@@ -111,6 +117,51 @@ try{var d=JSON.parse(localStorage.getItem(SKEY)||'null');if(d)S=Object.assign(fr
 function save(){try{localStorage.setItem(SKEY,JSON.stringify(S));}catch(e){}}
 function W(){return WORLDS[S.world];}
 function stoneCount(){return S.stones.filter(Boolean).length;}
+
+/* ---------- play timer (kept apart from the save, so loading a save leaves it alone) ---------- */
+var TKEY=SKEY+'-timer',TM={mins:0,left:0,warned:false,done:false},tickAt=Date.now();
+try{var t0=JSON.parse(localStorage.getItem(TKEY)||'null');if(t0)TM=Object.assign(TM,t0);}catch(e){}
+function saveTimer(){try{localStorage.setItem(TKEY,JSON.stringify(TM));}catch(e){}}
+function setTimer(m){TM={mins:m,left:m*60,warned:false,done:false};tickAt=Date.now();saveTimer();drawClock();}
+function drawClock(){
+  var e=$('clock');e.hidden=!TM.mins;var n=Math.ceil(TM.left);
+  e.textContent='⏰ '+Math.floor(n/60)+':'+('0'+n%60).slice(-2);e.classList.toggle('low',TM.left<=120);
+}
+function shake(){['view','hud'].forEach(function(id){var e=$(id);e.classList.remove('shake');void e.offsetWidth;e.classList.add('shake');setTimeout(function(){e.classList.remove('shake');},1800);});}
+function tickTimer(){
+  var now=Date.now(),dt=Math.min(2,(now-tickAt)/1000);tickAt=now;
+  if(!TM.mins||TM.done||document.hidden||mode==='title')return;
+  TM.left=Math.max(0,TM.left-dt);
+  if(TM.left<=0){TM.done=true;toast("⏰ Time's up!",6);SFX.boom();}
+  else if(TM.left<=120&&!TM.warned){TM.warned=true;shake();toast('⏰ 2 minutes left!',4);SFX.hurt();}
+  drawClock();saveTimer();
+}
+setInterval(tickTimer,500);
+document.addEventListener('visibilitychange',function(){tickAt=Date.now();});
+
+/* ---------- save and load through the Files app (iCloud Drive) ---------- */
+function backup(){
+  save();var txt=JSON.stringify({powerstones:1,saved:new Date().toISOString(),data:S}),name='PowerStones-save.json',file=null;
+  try{file=new File([txt],name,{type:'application/json'});}catch(e){}
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file]}).catch(function(e){if(e.name!=='AbortError')toast('Could not save the file');});return;}
+  var u=URL.createObjectURL(new Blob([txt],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},4000);
+}
+function readSave(text){
+  var o=JSON.parse(text),d=o&&o.powerstones&&o.data;
+  var num=function(v){return typeof v==='number'&&isFinite(v)&&v>=0;};
+  if(!d||!(d.world===0||d.world===1)||!num(d.coins)||!num(d.bp)||!num(d.ship)||d.ship>4||d.ship%1||!Array.isArray(d.stones)||d.stones.length!==4)throw 0;
+  return {world:d.world,coins:d.coins,bp:d.bp,ship:d.ship,stones:d.stones.map(Boolean),seen:true,done:!!d.done,mute:!!d.mute};
+}
+function restore(){
+  var old=$('pick');if(old)old.remove();
+  var i=document.createElement('input');i.id='pick';i.type='file';i.accept='.json,application/json,text/plain';i.style.cssText='position:fixed;left:-9999px;opacity:0';document.body.appendChild(i);
+  i.onchange=function(){var f=i.files&&i.files[0];if(!f)return;var r=new FileReader();
+    r.onload=function(){var d;try{d=readSave(r.result);}catch(e){toast('That is not a Power Stones save');return;}
+      panel('<h2>Load this game?</h2><p>World '+(d.world+1)+', '+d.coins+' coins, '+d.bp+' battle points, '+d.ship+' ships, '+d.stones.filter(Boolean).length+' stones.</p><p>It replaces the game on this iPad.</p><div class="actions"><button class="big alt" id="no">Cancel</button><button class="big" id="yes">Load it</button></div>');
+      on('no',title);on('yes',function(){S=d;save();title();toast('Game loaded!');});};
+    r.readAsText(f);};
+  i.click();
+}
 
 /* ---------- sound ---------- */
 var AC=null;
@@ -523,10 +574,16 @@ function title(){
   var m=makeMonster();m.position.set(5.5,-4,-6);m.rotation.y=-.4;scene.add(m);
   cam.position.set(0,2,11);cam.lookAt(0,1,0);ui('title');
   var started=S.seen;
-  panel('<h1>Power Stones</h1><p><b>A game designed by Oscar</b></p><p>Beat bosses on Earth for coins and battle points. Buy better ships, fly to unknown planets, beat the samurai and collect every '+W().stone+'.</p>'+
+  panel('<h1>Power Stones</h1><p><b>A game designed by Oscar</b> · Version '+VERSION+'</p><p>Beat bosses on Earth for coins and battle points. Buy better ships, fly to unknown planets, beat the samurai and collect every '+W().stone+'.</p>'+
     '<p>Move with your left thumb. <b>HIT</b> when you are close. <b>DODGE</b> out of the red!</p>'+
-    '<div class="actions"><button class="big" id="play">'+(started?'Keep playing (World '+(S.world+1)+')':'Play')+'</button></div>'+(started?'<button class="link" id="reset">Start again from the beginning</button>':'')+'<p style="font-size:13px">v'+VERSION+'</p>');
-  on('play',function(){S.seen=true;save();goEarth();});
+    '<div class="actions"><button class="big" id="play">'+(started?'Keep playing (World '+(S.world+1)+')':'Play')+'</button></div>'+
+    '<div class="actions"><button class="big alt" id="bk" style="font-size:20px;padding:12px 20px">Save to iCloud</button><button class="big alt" id="ld" style="font-size:20px;padding:12px 20px">Load from iCloud</button></div>'+
+    '<p>Play timer (minutes)</p><div class="chips">'+[0,5,10,20,30].map(function(m){return '<button class="chip" id="t'+m+'" aria-pressed="'+(TM.mins===m)+'">'+(m||'Off')+'</button>';}).join('')+'</div>'+
+    '<p style="font-size:15px">To save: choose “Save to Files”, then iCloud Drive.</p>'+
+    (started?'<button class="link" id="reset">Start again from the beginning</button>':'')+'');
+  on('play',function(){S.seen=true;save();tickAt=Date.now();goEarth();});
+  on('bk',backup);on('ld',restore);
+  [0,5,10,20,30].forEach(function(m){on('t'+m,function(){setTimer(m);[0,5,10,20,30].forEach(function(k){$('t'+k).setAttribute('aria-pressed',k===m);});});});
   on('reset',function(){panel('<h2>Start again?</h2><p>Your coins, ships and stones will be gone.</p><div class="actions"><button class="big alt" id="no">No, keep them</button><button class="big" id="yes">Yes, start again</button></div>');on('no',title);on('yes',function(){S=Object.assign(fresh(),{mute:S.mute});save();title();});});
 }
 function moveKnob(){$('stick').firstElementChild.style.transform='translate('+stick.x*44+'px,'+stick.y*44+'px)';}
@@ -559,5 +616,5 @@ function checkUpdate(){if(location.protocol.indexOf('http')!==0)return;fetch('ve
 checkUpdate();document.addEventListener('visibilitychange',function(){if(!document.hidden)checkUpdate();});
 if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(function(){});
 
-title();requestAnimationFrame(loop);
+drawClock();title();requestAnimationFrame(loop);
 </script>
