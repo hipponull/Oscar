@@ -75,7 +75,7 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
 </script>
 <script>
 'use strict';
-var VERSION='1';
+var VERSION='2';
 var $=function(id){return document.getElementById(id);};
 var clamp=function(v,a,b){return v<a?a:v>b?b:v;};
 var rnd=function(a,b){return a+Math.random()*(b-a);};
@@ -432,7 +432,7 @@ function endFight(won){
   if(!won)return;
   var d=f.def;S.coins+=d.coins;S.bp+=d.bp;f.newStone=false;
   if(d.planet!==undefined&&!S.stones[d.planet]){S.stones[d.planet]=true;f.newStone=true;}
-  if(d.id==='monster'){f.world=S.world;if(S.world===0){S=Object.assign(fresh(),{world:1,seen:true,mute:S.mute});}else S.done=true;}
+  if(d.id==='monster'){f.world=S.world;if(S.world===0){S.world=1;S.stones=[false,false,false,false];}else S.done=true;}
   save();SFX.win();burst(f.x,2,f.z,0xffd23a,40);
   if(f.newStone){var st=makeStone(PLANETS[d.planet].stone);st.position.set(f.x,3,f.z);st.scale.multiplyScalar(1.7);scene.add(st);spinners.push(st);f.endT=2.4;toast('You got a '+W().stone+'!');}
   if(d.id!=='monster')hud();
@@ -443,7 +443,7 @@ function results(){
   if(d.id==='monster'){
     var last=f.world===1;
     panel(last?'<h1>You win!</h1><p>You beat Uruk and finished both worlds. What a hero!</p><div class="actions"><button class="big" id="close">Keep playing</button></div>'
-      :'<h1>Extro is beaten!</h1><p>On to <b>World 2</b>. Find the <b>Möbius Stones</b> and face <b>Uruk</b>, a giant green monster.</p><div class="actions"><button class="big" id="close">Go to World 2</button></div>');
+      :'<h1>Extro is beaten!</h1><p>On to <b>World 2</b>. You keep your coins, battle points and ships. Find the <b>Möbius Stones</b> and face <b>Uruk</b>, a giant green monster.</p><div class="actions"><button class="big" id="close">Go to World 2</button></div>');
     on('close',goEarth);return;
   }
   panel('<h2>You beat the '+d.name+'!</h2><p style="font-size:30px">🪙 +'+d.coins+' &nbsp; ⚔️ +'+d.bp+'</p>'+(f.newStone?'<p><b>'+stoneCount()+' of 4 '+W().stone+'s</b></p>':'')+
