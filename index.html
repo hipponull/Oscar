@@ -38,6 +38,7 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
 .card h2{margin:0 0 8px;font-size:30px}
 .card p{margin:8px 0;font-size:19px;line-height:1.4;color:var(--soft)}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#f1f3ff;border-radius:18px;padding:10px 14px;margin-top:10px;text-align:left}
+.pname{width:100%;box-sizing:border-box;min-height:58px;padding:0 16px;border-radius:16px;border:3px solid #dfe3f8;font:800 24px var(--font);color:var(--ink);background:#fff;-webkit-user-select:text;user-select:text}
 .row b{display:block;font-size:21px}.row span{font-size:15px;color:var(--soft)}
 .row .big{font-size:20px;padding:10px 18px;flex:none}
 .actions{display:flex;justify-content:center;gap:14px;margin-top:18px;flex-wrap:wrap}
@@ -81,7 +82,7 @@ button{font:inherit;cursor:pointer;touch-action:none;border:0}
 </script>
 <script>
 'use strict';
-var VERSION='4';
+var VERSION='5';
 var $=function(id){return document.getElementById(id);};
 var clamp=function(v,a,b){return v<a?a:v>b?b:v;};
 var rnd=function(a,b){return a+Math.random()*(b-a);};
@@ -113,8 +114,27 @@ var PLANETS=[
 var SKEY='oscar-power-stones-v1';
 function fresh(){return {world:0,coins:0,bp:0,ship:0,stones:[false,false,false,false],seen:false,done:false,mute:false};}
 var S=fresh();
-try{var d=JSON.parse(localStorage.getItem(SKEY)||'null');if(d)S=Object.assign(fresh(),d);}catch(e){}
-function save(){try{localStorage.setItem(SKEY,JSON.stringify(S));}catch(e){}}
+/* Everyone who plays here. Each player keeps a whole game of their own; SKEY always mirrors the one playing now. */
+var PKEY=SKEY+'-players',ROS={cur:'',list:[]};
+function pid(){return Math.random().toString(36).slice(2,10);}
+function cleanName(n){return String(n==null?'':n).replace(/\s+/g,' ').trim().slice(0,16);}
+function escName(n){return String(n).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
+function me(){for(var i=0;i<ROS.list.length;i++)if(ROS.list[i].id===ROS.cur)return ROS.list[i];return ROS.list[0];}
+function freeName(){var n=1;while(ROS.list.some(function(p){return p.name==='Player '+n;}))n++;return 'Player '+n;}
+function addPlayer(name,data){var p={id:pid(),name:cleanName(name)||freeName(),at:Date.now(),data:data||null};ROS.list.push(p);return p;}
+(function(){
+  try{var o=JSON.parse(localStorage.getItem(PKEY)||'null');if(o&&Array.isArray(o.list))ROS={cur:o.cur,list:o.list.filter(function(p){return p&&typeof p.id==='string'&&/^[a-z0-9]+$/.test(p.id);}).map(function(p){return {id:p.id,name:cleanName(p.name)||'Player',at:+p.at||0,data:p.data||null};})};}catch(e){}
+  /* first time with player lists: the game already on this device becomes the first player */
+  if(!ROS.list.length){var old=null;try{old=JSON.parse(localStorage.getItem(SKEY)||'null');}catch(e){}ROS.cur=addPlayer('Player 1',old).id;}
+  ROS.cur=me().id;
+})();
+function writeAll(){localStorage.setItem(PKEY,JSON.stringify(ROS));localStorage.setItem(SKEY,JSON.stringify(S));}
+/* add players from a backup. Nobody already here is ever replaced. Returns how many were new */
+function mergePlayers(l){var n=0;l.forEach(function(q){if(ROS.list.some(function(p){return JSON.stringify(p.data)===JSON.stringify(q.data);}))return;
+  var nm=cleanName(q.name)||'Loaded game',base=nm,k=2;while(ROS.list.some(function(p){return p.name===nm;}))nm=base.slice(0,12)+' '+k++;addPlayer(nm,q.data);n++;});return n;}
+S=Object.assign(fresh(),me().data||{});
+function save(){var p=me();p.data=S;p.at=Date.now();try{writeAll();}catch(e){}}
+function switchTo(id,forget){if(!forget)save();var m=S.mute;ROS.cur=id;S=Object.assign(fresh(),me().data||{},{mute:m});save();}
 function W(){return WORLDS[S.world];}
 function stoneCount(){return S.stones.filter(Boolean).length;}
 
@@ -141,13 +161,17 @@ document.addEventListener('visibilitychange',function(){tickAt=Date.now();});
 
 /* ---------- save and load through the Files app (iCloud Drive) ---------- */
 function backup(){
-  save();var txt=JSON.stringify({powerstones:1,saved:new Date().toISOString(),data:S}),name='PowerStones-save.json',file=null;
+  save();var txt=JSON.stringify({powerstones:1,saved:new Date().toISOString(),data:S,players:ROS.list.map(function(p){return {name:p.name,data:p.data};})}),name='PowerStones-save.json',file=null;
   try{file=new File([txt],name,{type:'application/json'});}catch(e){}
   if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file]}).catch(function(e){if(e.name!=='AbortError')toast('Could not save the file');});return;}
   var u=URL.createObjectURL(new Blob([txt],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},4000);
 }
 function readSave(text){
-  var o=JSON.parse(text),d=o&&o.powerstones&&o.data;
+  var o=JSON.parse(text);if(!o||!o.powerstones)throw 0;
+  if(!Array.isArray(o.players))return [{name:'Loaded game',data:readGame(o.data)}];
+  var l=[];o.players.forEach(function(p){if(p&&p.data&&p.data.seen)try{l.push({name:p.name,data:readGame(p.data)});}catch(e){}});if(!l.length)throw 0;return l;
+}
+function readGame(d){
   var num=function(v){return typeof v==='number'&&isFinite(v)&&v>=0;};
   if(!d||!(d.world===0||d.world===1)||!num(d.coins)||!num(d.bp)||!num(d.ship)||d.ship>4||d.ship%1||!Array.isArray(d.stones)||d.stones.length!==4)throw 0;
   return {world:d.world,coins:d.coins,bp:d.bp,ship:d.ship,stones:d.stones.map(Boolean),seen:true,done:!!d.done,mute:!!d.mute};
@@ -157,8 +181,7 @@ function restore(){
   var i=document.createElement('input');i.id='pick';i.type='file';i.accept='.json,application/json,text/plain';i.style.cssText='position:fixed;left:-9999px;opacity:0';document.body.appendChild(i);
   i.onchange=function(){var f=i.files&&i.files[0];if(!f)return;var r=new FileReader();
     r.onload=function(){var d;try{d=readSave(r.result);}catch(e){toast('That is not a Power Stones save');return;}
-      panel('<h2>Load this game?</h2><p>World '+(d.world+1)+', '+d.coins+' coins, '+d.bp+' battle points, '+d.ship+' ships, '+d.stones.filter(Boolean).length+' stones.</p><p>It replaces the game on this iPad.</p><div class="actions"><button class="big alt" id="no">Cancel</button><button class="big" id="yes">Load it</button></div>');
-      on('no',title);on('yes',function(){S=d;save();title();toast('Game loaded!');});};
+      save();var n=mergePlayers(d);save();playersPanel();toast(n?'Loaded '+n+(n===1?' player!':' players!'):'Everyone in that file is already here');};
     r.readAsText(f);};
   i.click();
 }
@@ -567,6 +590,32 @@ function update(dt){
 var last=0,manual=false;
 function loop(ts){requestAnimationFrame(loop);var dt=Math.min(.05,(ts-last)/1000||0);last=ts;if(manual)return;update(dt);renderer.render(scene,cam);}
 
+/* ---------- players ---------- */
+function playerLine(p){var d=p.data;return d&&d.seen?'World '+(d.world+1)+', '+d.coins+' coins, '+d.ship+(d.ship===1?' ship, ':' ships, ')+d.stones.filter(Boolean).length+' stones':'New game';}
+function playersPanel(){
+  save();var l=ROS.list.slice().sort(function(a,b){return b.at-a.at;});
+  panel('<h2>Who is playing?</h2>'+l.map(function(p,i){return '<div class="row"><div style="flex:1;min-width:0"><b style="overflow-wrap:anywhere">'+escName(p.name)+'</b><span>'+playerLine(p)+(p.id===ROS.cur?' · playing now':'')+'</span></div><button class="chip" style="min-width:48px" id="pn'+i+'" aria-label="Rename '+escName(p.name)+'">✏️</button><button class="chip" style="min-width:48px" id="pd'+i+'" aria-label="Delete '+escName(p.name)+'">🗑</button><button class="big" id="pp'+i+'">Play</button></div>';}).join('')+
+    '<div class="actions"><button class="big alt" id="back">Back</button><button class="big" id="add">+ New player</button></div>');
+  l.forEach(function(p,i){
+    on('pp'+i,function(){if(p.id!==ROS.cur)switchTo(p.id);play();});
+    on('pn'+i,function(){namePanel(p);});
+    on('pd'+i,function(){deletePanel(p);});});
+  on('back',title);on('add',function(){namePanel(null);});
+}
+function namePanel(p){
+  panel('<h2>'+(p?'Change name':'New player')+'</h2><input id="pname" class="pname" maxlength="16" autocomplete="off" autocapitalize="words" placeholder="Name" value="'+(p?escName(p.name):'')+'"><div class="actions"><button class="big alt" id="no">Cancel</button><button class="big" id="yes">'+(p?'Save':'Start')+'</button></div>');
+  var go=function(){var n=cleanName($('pname').value);if(p){if(n)p.name=n;playersPanel();return;}switchTo(addPlayer(n,null).id);title();};
+  on('no',playersPanel);on('yes',go);$('pname').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();go();}});$('pname').focus();
+}
+function deletePanel(p){
+  panel('<h2>Are you sure?</h2><div class="row"><div><b>'+escName(p.name)+'</b><span>'+playerLine(p)+'</span></div></div><p>All of '+escName(p.name)+'’s coins, ships and stones will be gone for good.</p><div class="actions"><button class="big alt" id="no">No, keep</button><button class="big" id="yes" style="background:var(--red);box-shadow:0 7px 0 var(--red-d)">Yes, delete</button></div>');
+  on('no',playersPanel);on('yes',function(){
+    var was=p.id===ROS.cur;ROS.list.splice(ROS.list.indexOf(p),1);
+    if(was){if(!ROS.list.length)addPlayer('',null);switchTo(ROS.list.slice().sort(function(a,b){return b.at-a.at;})[0].id,true);}
+    playersPanel();toast(p.name+' was deleted');});
+}
+function play(){S.seen=true;save();tickAt=Date.now();goEarth();}
+
 /* ---------- title + controls ---------- */
 function title(){
   clearScene();fight=null;fly=null;spinners=[];bits=[];lights(0x140f3a);
@@ -576,17 +625,16 @@ function title(){
   var started=S.seen;
   panel('<h1>Power Stones</h1><p><b>A game designed by Oscar</b> · Version '+VERSION+'</p><p>Beat bosses on Earth for coins and battle points. Buy better ships, fly to unknown planets, beat the samurai and collect every '+W().stone+'.</p>'+
     '<p>Move with your left thumb. <b>HIT</b> when you are close. <b>DODGE</b> out of the red!</p>'+
+    '<div class="row"><div style="min-width:0"><b style="overflow-wrap:anywhere">'+escName(me().name)+'</b><span>'+(ROS.list.length>1?ROS.list.length+' players saved here':'Playing now')+'</span></div><button class="big alt" id="who">Players</button></div>'+
     '<div class="actions"><button class="big" id="play">'+(started?'Keep playing (World '+(S.world+1)+')':'Play')+'</button></div>'+
     '<div class="actions"><button class="big alt" id="bk" style="font-size:20px;padding:12px 20px">Save to iCloud</button><button class="big alt" id="ld" style="font-size:20px;padding:12px 20px">Load from iCloud</button></div>'+
     '<p>Play timer (minutes)</p><div class="chips">'+[0,5,10,20,30].map(function(m){return '<button class="chip" id="t'+m+'" aria-pressed="'+(TM.mins===m)+'">'+(m||'Off')+'</button>';}).join('')+'</div>'+
     '<p style="font-size:15px">To save: choose “Save to Files”, then iCloud Drive.</p>'+
-    '<p id="offline" style="font-size:15px"></p>'+
-    (started?'<button class="link" id="reset">Start again from the beginning</button>':'')+'');
+    '<p id="offline" style="font-size:15px"></p>');
   showOffline();
-  on('play',function(){S.seen=true;save();tickAt=Date.now();goEarth();});
+  on('play',play);on('who',playersPanel);
   on('bk',backup);on('ld',restore);
   [0,5,10,20,30].forEach(function(m){on('t'+m,function(){setTimer(m);[0,5,10,20,30].forEach(function(k){$('t'+k).setAttribute('aria-pressed',k===m);});});});
-  on('reset',function(){panel('<h2>Start again?</h2><p>Your coins, ships and stones will be gone.</p><div class="actions"><button class="big alt" id="no">No, keep them</button><button class="big" id="yes">Yes, start again</button></div>');on('no',title);on('yes',function(){S=Object.assign(fresh(),{mute:S.mute});save();title();});});
 }
 function moveKnob(){$('stick').firstElementChild.style.transform='translate('+stick.x*44+'px,'+stick.y*44+'px)';}
 var view=$('view');
@@ -605,7 +653,7 @@ on('leave',function(){if(mode==='fight')goEarth();else title();});
 ['touchend','click'].forEach(function(n){addEventListener(n,audio);});
 document.addEventListener('gesturestart',function(e){e.preventDefault();});
 document.addEventListener('dblclick',function(e){e.preventDefault();});
-addEventListener('keydown',function(e){keys[e.key]=true;if(e.key===' '){e.preventDefault();attack();}if(e.key==='Shift')dodge();});
+addEventListener('keydown',function(e){if(e.target.tagName==='INPUT')return;keys[e.key]=true;if(e.key===' '){e.preventDefault();attack();}if(e.key==='Shift')dodge();});
 addEventListener('keyup',function(e){keys[e.key]=false;});
 addEventListener('blur',function(){keys={};});
 
@@ -622,7 +670,7 @@ function checkUpdate(){
     if(!j||!(+j.v>+VERSION))return;
     var tried=null;try{tried=sessionStorage.getItem('oscar-tried');}catch(e){}
     /* on the first screen just load it (once, in case the server is still catching up); mid-game, ask */
-    if(mode==='title'&&!$('yes')&&tried!==String(j.v)){try{sessionStorage.setItem('oscar-tried',j.v);}catch(e){return showUpdate();}loadNew();}else showUpdate();
+    if(mode==='title'&&!$('yes')&&!$('add')&&tried!==String(j.v)){try{sessionStorage.setItem('oscar-tried',j.v);}catch(e){return showUpdate();}loadNew();}else showUpdate();
   }).catch(function(){});
 }
 checkUpdate();addEventListener('online',checkUpdate);setInterval(checkUpdate,300000);
